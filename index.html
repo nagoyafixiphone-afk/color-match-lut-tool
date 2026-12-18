@@ -1,0 +1,866 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>カラーマッチ LUTツール — カット間の色を基準カットに合わせる</title>
+<meta name="description" content="動画カット・静止画を最大20件読み込み、基準カットに色温度・明るさ・肌色を自動マッチして、DaVinci Resolve用 .cube LUT をZIPで書き出す無料ツール。処理はすべてブラウザ内で完結します。">
+<style>
+  :root{
+    --bg:#14161a; --panel:#1e2128; --panel2:#262a33; --line:#363c48;
+    --text:#e8eaf0; --muted:#9aa3b2; --accent:#f0a63c; --accent2:#4cc2ff;
+    --ok:#57d38c; --danger:#ff6b6b; --radius:12px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic",Meiryo,sans-serif;
+    line-height:1.6}
+  header{padding:28px 20px 8px;max-width:1200px;margin:0 auto}
+  h1{font-size:26px;margin:0 0 6px}
+  h1 .accent{color:var(--accent)}
+  .lead{color:var(--muted);margin:0 0 4px;font-size:15px}
+  .privacy{display:inline-block;background:#17301f;color:var(--ok);border:1px solid #2c5a3a;
+    border-radius:999px;padding:2px 12px;font-size:13px;margin-top:8px}
+  main{max-width:1200px;margin:0 auto;padding:16px 20px 40px}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+    padding:18px;margin-bottom:18px}
+  h2{font-size:18px;margin:0 0 12px}
+  h2 .step{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;
+    border-radius:50%;background:var(--accent);color:#1a1206;font-size:15px;margin-right:8px;vertical-align:-4px}
+  #dropzone{border:2px dashed var(--line);border-radius:var(--radius);padding:36px 16px;
+    text-align:center;color:var(--muted);cursor:pointer;transition:.15s;background:var(--panel2)}
+  #dropzone:hover,#dropzone.dragover{border-color:var(--accent);color:var(--text)}
+  #dropzone .big{font-size:18px;color:var(--text);margin-bottom:4px}
+  .note{font-size:13px;color:var(--muted)}
+  .controls{display:flex;flex-wrap:wrap;gap:18px;align-items:end}
+  .control{min-width:220px;flex:1}
+  .control label{display:flex;justify-content:space-between;font-size:14px;margin-bottom:4px}
+  .control label output{color:var(--accent);font-variant-numeric:tabular-nums}
+  input[type=range]{width:100%;accent-color:var(--accent)}
+  button{background:var(--panel2);color:var(--text);border:1px solid var(--line);
+    border-radius:8px;padding:8px 14px;font-size:14px;cursor:pointer;font-family:inherit}
+  button:hover{border-color:var(--accent)}
+  button.primary{background:var(--accent);color:#1a1206;border-color:var(--accent);font-weight:700}
+  button.primary:hover{filter:brightness(1.08)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  button.active{background:var(--accent2);color:#06222f;border-color:var(--accent2);font-weight:700}
+  #status{min-height:1.6em;color:var(--accent2);font-size:14px;margin-top:10px;white-space:pre-wrap}
+  #status.error{color:var(--danger)}
+  #cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}
+  .card{background:var(--panel2);border:2px solid var(--line);border-radius:var(--radius);
+    padding:12px;cursor:pointer}
+  .card.selected{border-color:var(--accent2)}
+  .card.reference{border-color:var(--accent)}
+  .card canvas{width:100%;height:auto;display:block;border-radius:8px;background:#000}
+  .card.tapmode canvas{cursor:crosshair;outline:2px solid var(--accent2)}
+  .card .name{font-size:13px;word-break:break-all;margin:8px 0 2px}
+  .card .meta{font-size:12px;color:var(--muted);margin-bottom:8px}
+  .badge{display:inline-block;background:var(--accent);color:#1a1206;font-weight:700;
+    border-radius:6px;padding:0 8px;font-size:12px;margin-left:6px}
+  .card .btns{display:flex;flex-wrap:wrap;gap:6px}
+  .card .btns button{padding:5px 9px;font-size:12.5px}
+  .empty{color:var(--muted);text-align:center;padding:28px 0}
+  footer{max-width:1200px;margin:0 auto;padding:0 20px 48px;color:var(--muted);font-size:14px}
+  footer section{background:var(--panel)}
+  footer h2{color:var(--text)}
+  footer li{margin-bottom:6px}
+  code{background:#0d0f12;border:1px solid var(--line);border-radius:5px;padding:0 6px;
+    font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+  .warn{color:var(--accent)}
+  @media (max-width:640px){h1{font-size:21px}header,main,footer{padding-left:12px;padding-right:12px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>カラーマッチ <span class="accent">LUTツール</span></h1>
+  <p class="lead">動画カット・静止画を最大20件読み込み、基準カットに色温度・明るさ・肌色を自動で合わせます。
+  結果はカットごとの <code>.cube</code> LUT としてZIPで書き出し、DaVinci Resolve でそのまま使えます。</p>
+  <span class="privacy">🔒 処理はすべてこのブラウザ内で完結します。ファイルが外部にアップロードされることはありません。</span>
+</header>
+
+<main>
+  <section>
+    <h2><span class="step">1</span>カットを読み込む（最大20件）</h2>
+    <div id="dropzone" tabindex="0" role="button" aria-label="ファイルを選択">
+      <div class="big">ここに動画・画像をドラッグ＆ドロップ</div>
+      <div>またはクリックしてファイルを選択（複数選択可）</div>
+    </div>
+    <input type="file" id="fileInput" accept="image/*,video/*" multiple hidden>
+    <p class="note">動画は代表フレーム（中間付近）を自動で抽出して解析します。
+    HEVC（H.265）など、ブラウザで再生できない形式の動画は読み込めない場合があります。
+    その場合は動画プレーヤーでスクリーンショットを撮り、PNG画像として読み込んでください。</p>
+    <div id="status" aria-live="polite"></div>
+  </section>
+
+  <section>
+    <h2><span class="step">2</span>基準カットを選び、自動マッチする</h2>
+    <div class="controls">
+      <div class="control">
+        <label>肌色マッチの強さ <output id="skinBlendOut">60%</output></label>
+        <input type="range" id="skinBlend" min="0" max="100" value="60">
+      </div>
+      <div class="control">
+        <label>肌色の色味（赤 ↔ 黄） <output id="skinHueOut">0</output></label>
+        <input type="range" id="skinHue" min="-100" max="100" value="0">
+      </div>
+      <button id="autoBtn" class="primary" disabled>自動マッチ実行</button>
+    </div>
+    <p class="note">各カードの「★ 基準にする」で基準カットを変更できます。基準を変えると自動で再マッチします。</p>
+    <div id="cards"><div class="empty">まだカットが読み込まれていません。</div></div>
+  </section>
+
+  <section>
+    <h2><span class="step">3</span>選択中カットを微調整する</h2>
+    <p class="note" id="selectedName">カットを選択してください（カードをクリック）。</p>
+    <div class="controls">
+      <div class="control">
+        <label>露出（EV） <output id="expOut">0.00</output></label>
+        <input type="range" id="expSlider" min="-200" max="200" value="0">
+      </div>
+      <div class="control">
+        <label>色温度（青 ↔ 暖色） <output id="tempOut">0</output></label>
+        <input type="range" id="tempSlider" min="-100" max="100" value="0">
+      </div>
+      <div class="control">
+        <label>色かぶり（緑 ↔ マゼンタ） <output id="tintOut">0</output></label>
+        <input type="range" id="tintSlider" min="-100" max="100" value="0">
+      </div>
+      <div class="control">
+        <label>彩度 <output id="satOut">100%</output></label>
+        <input type="range" id="satSlider" min="0" max="200" value="100">
+      </div>
+    </div>
+    <p class="note">カードの「白タップ」「肌タップ」を押してからプレビュー画像をクリックすると、
+    その場所の色を基準に白バランス／肌色を手動で合わせられます。</p>
+  </section>
+
+  <section>
+    <h2><span class="step">4</span>LUTを書き出す</h2>
+    <button id="exportBtn" class="primary" disabled>全カットの .cube LUT をZIPでダウンロード</button>
+    <p class="note">LUTサイズ33、ファイル名は <code>01_元のファイル名.cube</code> 形式です。基準カットには自動補正なしのLUTが入ります。</p>
+  </section>
+</main>
+
+<footer>
+  <section>
+    <h2>DaVinci Resolve での使い方</h2>
+    <ol>
+      <li>書き出したZIPを解凍し、<code>.cube</code> ファイルをDaVinci ResolveのLUTフォルダ
+        （カラーページ → LUT → 右クリック「LUTフォルダを開く」）に入れて、LUTリストを更新します。</li>
+      <li>各クリップのカラーページで、<strong>1つ目のノード</strong>にそのクリップ用のLUTを適用します。
+        これでカット間の色温度・明るさ・肌色が基準カットに揃います。</li>
+      <li><span class="warn">二重変換に注意：</span>もともとC-Log等の変換LUTを使っていた場合は、
+        このLUTを当てる前に元の変換LUTを外してください（変換が二重にかかって色が崩れます）。
+        本ツールには、変換LUTを当てた状態のスクリーンショット／フレームを読み込むのがおすすめです。</li>
+      <li>作品全体のルック（フィルム調など）は<strong>2つ目のノード</strong>で作り、
+        そのノードを全クリップにコピーすると、カットが揃った状態のまま統一感のある仕上げができます。</li>
+    </ol>
+    <h2>プロキシ・軽量化のヒント</h2>
+    <ul>
+      <li>重い素材は、DaVinci Resolveのプロキシメディア（1/2〜1/4解像度）で編集し、
+        カラー作業と書き出しは「プロキシを使用」を切ってオリジナルで行うと画質を落とさずに済みます。</li>
+      <li>本ツールに読み込むフレームは縮小して解析するので、4K素材でもそのままドロップして大丈夫です。
+        ただし動画ファイル自体の読み込みに時間がかかる場合は、代表フレームのPNGスクリーンショットを使う方が速く確実です。</li>
+      <li>同じ撮影条件のカットは1つのLUTを共有できます。条件が変わるカットだけ個別に作ると管理が楽です。</li>
+    </ul>
+    <p class="note">本ツールは無償・無保証で提供されます。LUT適用結果は必ず実機でご確認ください。</p>
+  </section>
+</footer>
+
+<script>
+"use strict";
+/* ============================================================
+   カラーマッチ LUTツール
+   - 解析・プレビュー・LUT生成はすべてブラウザ内で完結
+   - プレビュー描画とLUT生成は同じ transformPixel() を共有する
+   ============================================================ */
+
+var MAX_CUTS = 20;
+var LUT_SIZE = 33;
+var ANALYSIS_MAX = 160;   // 解析用に縮小する最大辺
+var PREVIEW_MAX = 480;    // プレビュー用キャンバスの最大辺
+var SOURCE_MAX = 960;     // 保持する元フレームの最大辺
+
+var cuts = [];            // {id,name,baseName,kind,sourceCanvas,stats,auto,manual,adjust,isRef}
+var nextId = 1;
+var selectedId = null;
+var tapMode = null;       // {cutId, kind: 'white'|'skin'}
+
+var $ = function(id){ return document.getElementById(id); };
+var dropzone = $("dropzone"), fileInput = $("fileInput"), cardsEl = $("cards");
+var statusEl = $("status");
+
+function clamp(v, lo, hi){ return v < lo ? lo : (v > hi ? hi : v); }
+function luma(r, g, b){ return 0.2126*r + 0.7152*g + 0.0722*b; }
+
+function setStatus(msg, isError){
+  statusEl.textContent = msg || "";
+  statusEl.className = isError ? "error" : "";
+}
+
+/* ---------------- 色変換（プレビューとLUTで共有） ----------------
+   params: {gainR,gainG,gainB,lift,gamma,saturation,skinHue}
+   入出力は 0..1 の RGB 配列 [r,g,b] を返す                        */
+function skinWeight(r, g, b){
+  // YCbCr 空間で肌色らしい領域への近さを 0..1 で返す
+  var y  =  0.299*r + 0.587*g + 0.114*b;
+  var cb = -0.168736*r - 0.331264*g + 0.5*b + 0.5;
+  var cr =  0.5*r - 0.418688*g - 0.081312*b + 0.5;
+  if (y < 0.15 || y > 0.95) return 0;
+  var dcb = (cb - 0.42) / 0.07;
+  var dcr = (cr - 0.60) / 0.07;
+  var d = dcb*dcb + dcr*dcr;
+  return d >= 1 ? 0 : (1 - d);
+}
+
+function transformPixel(r, g, b, p){
+  var out = [r, g, b], gains = [p.gainR, p.gainG, p.gainB], i, v;
+  for (i = 0; i < 3; i++){
+    v = out[i] * gains[i] + p.lift;
+    v = clamp(v, 0, 1);
+    out[i] = Math.pow(v, p.gamma);
+  }
+  // 彩度
+  var l = luma(out[0], out[1], out[2]);
+  for (i = 0; i < 3; i++) out[i] = l + (out[i] - l) * p.saturation;
+  // 肌色の赤↔黄シフト（肌らしい画素だけに効かせる）
+  if (p.skinHue !== 0){
+    var w = skinWeight(out[0], out[1], out[2]) * (p.skinHue / 100) * 0.12;
+    out[0] += w;        // + で赤寄り
+    out[2] -= w * 0.7;  // - で黄寄り（青を足す方向）
+  }
+  return [clamp(out[0],0,1), clamp(out[1],0,1), clamp(out[2],0,1)];
+}
+
+/* 自動マッチ結果 + 手動タップ補正 + スライダー を合成した実効パラメータ */
+function effectiveParams(cut){
+  var a = cut.auto, m = cut.manual, s = cut.adjust;
+  var exposureGain = Math.pow(2, s.exposure);
+  var temp = s.temp / 100, tint = s.tint / 100;
+  return {
+    gainR: a.gainR * m.gainR * exposureGain * (1 + temp * 0.18),
+    gainG: a.gainG * m.gainG * exposureGain * (1 - tint * 0.12),
+    gainB: a.gainB * m.gainB * exposureGain * (1 - temp * 0.18),
+    lift: a.lift,
+    gamma: a.gamma,
+    saturation: a.saturation * (s.saturation / 100),
+    skinHue: parseInt($("skinHue").value, 10) || 0
+  };
+}
+
+function identityAuto(){
+  return { gainR:1, gainG:1, gainB:1, lift:0, gamma:1, saturation:1 };
+}
+function identityManual(){ return { gainR:1, gainG:1, gainB:1 }; }
+function defaultAdjust(){ return { exposure:0, temp:0, tint:0, saturation:100 }; }
+
+/* ---------------- 解析 ---------------- */
+function analyze(canvas){
+  var scale = Math.min(1, ANALYSIS_MAX / Math.max(canvas.width, canvas.height));
+  var w = Math.max(1, Math.round(canvas.width * scale));
+  var h = Math.max(1, Math.round(canvas.height * scale));
+  var c = document.createElement("canvas"); c.width = w; c.height = h;
+  var ctx = c.getContext("2d", { willReadFrequently:true });
+  ctx.drawImage(canvas, 0, 0, w, h);
+  var data = ctx.getImageData(0, 0, w, h).data;
+
+  var n = 0, sum = [0,0,0], sumL = 0, sumL2 = 0, sumSat = 0;
+  var whiteSum = [0,0,0], whiteN = 0;
+  var skinSum = [0,0,0], skinN = 0;
+  var lums = [];
+  for (var i = 0; i < data.length; i += 4){
+    var r = data[i]/255, g = data[i+1]/255, b = data[i+2]/255;
+    var l = luma(r, g, b);
+    n++; sum[0]+=r; sum[1]+=g; sum[2]+=b; sumL+=l; sumL2+=l*l; lums.push(l);
+    var mx = Math.max(r,g,b), mn = Math.min(r,g,b);
+    sumSat += mx > 0 ? (mx - mn) / mx : 0;
+    // 白っぽい画素（明るく彩度が低い）
+    if (l > 0.65 && (mx - mn) < 0.10){
+      whiteSum[0]+=r; whiteSum[1]+=g; whiteSum[2]+=b; whiteN++;
+    }
+    // 肌っぽい画素（YCbCr判定、重み付きではなく閾値で集計）
+    if (skinWeight(r, g, b) > 0.35){
+      skinSum[0]+=r; skinSum[1]+=g; skinSum[2]+=b; skinN++;
+    }
+  }
+  lums.sort(function(a,b){ return a-b; });
+  var meanL = sumL / n;
+  return {
+    mean: [sum[0]/n, sum[1]/n, sum[2]/n],
+    meanLuma: meanL,
+    stdLuma: Math.sqrt(Math.max(0, sumL2/n - meanL*meanL)),
+    p10Luma: lums[Math.floor(lums.length * 0.10)] || 0,
+    meanSat: sumSat / n,
+    white: whiteN >= 30 ? [whiteSum[0]/whiteN, whiteSum[1]/whiteN, whiteSum[2]/whiteN] : null,
+    whiteCount: whiteN,
+    skin: skinN >= 30 ? [skinSum[0]/skinN, skinSum[1]/skinN, skinSum[2]/skinN] : null,
+    skinCount: skinN
+  };
+}
+
+/* 基準カットに合わせる自動パラメータを計算 */
+function computeAuto(cut, ref, skinBlend){
+  if (cut === ref) return identityAuto();
+  var s = cut.stats, t = ref.stats;
+  var gains = [1,1,1], i;
+  // 1) 全体の平均色に合わせるゲイン
+  for (i = 0; i < 3; i++){
+    gains[i] = clamp(t.mean[i] / Math.max(s.mean[i], 0.01), 0.6, 1.67);
+  }
+  // 2) 白っぽい画素が両方にあれば、白バランス寄りにブレンド
+  if (s.white && t.white){
+    for (i = 0; i < 3; i++){
+      var wg = clamp(t.white[i] / Math.max(s.white[i], 0.01), 0.6, 1.67);
+      gains[i] = Math.exp(Math.log(gains[i]) * 0.5 + Math.log(wg) * 0.5);
+    }
+  }
+  // 3) 肌色が両方にあれば、スライダー強さで肌色寄りにブレンド
+  if (s.skin && t.skin && skinBlend > 0){
+    var wSkin = (skinBlend / 100) * 0.7;
+    // 明るさは全体ゲインに任せ、色味だけを肌色に合わせる
+    var sL = Math.max(luma(s.skin[0],s.skin[1],s.skin[2]), 0.01);
+    var tL = Math.max(luma(t.skin[0],t.skin[1],t.skin[2]), 0.01);
+    for (i = 0; i < 3; i++){
+      var target = t.skin[i] * (sL / tL);
+      var sg = clamp(target / Math.max(s.skin[i], 0.01), 0.6, 1.67);
+      gains[i] = Math.exp(Math.log(gains[i]) * (1 - wSkin) + Math.log(sg) * wSkin);
+    }
+  }
+  // 明るさはゲインでほぼ合うため、lift/gamma は控えめに
+  var lift = clamp((t.p10Luma - s.p10Luma) * 0.5, -0.06, 0.06);
+  var gamma = 1;
+  if (s.stdLuma > 0.02 && t.stdLuma > 0.02){
+    gamma = clamp(Math.pow(s.stdLuma / t.stdLuma, 0.35), 0.88, 1.14);
+  }
+  var saturation = s.meanSat > 0.02
+    ? clamp(t.meanSat / s.meanSat, 0.7, 1.4) : 1;
+  return {
+    gainR: gains[0], gainG: gains[1], gainB: gains[2],
+    lift: lift, gamma: gamma, saturation: saturation
+  };
+}
+
+function runAutoMatch(){
+  var ref = cuts.filter(function(c){ return c.isRef; })[0] || cuts[0];
+  if (!ref) return;
+  var blend = parseInt($("skinBlend").value, 10) || 0;
+  cuts.forEach(function(c){ c.auto = computeAuto(c, ref, blend); });
+  renderAll();
+  setStatus("自動マッチ完了（基準: " + ref.name + "）");
+}
+
+/* ---------------- ファイル読み込み ---------------- */
+function baseNameOf(name){
+  return name.replace(/\.[^.]+$/, "").replace(/[\\/:*?"<>|]/g, "_") || "cut";
+}
+
+function fitCanvas(srcW, srcH, maxEdge){
+  var scale = Math.min(1, maxEdge / Math.max(srcW, srcH));
+  var c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(srcW * scale));
+  c.height = Math.max(1, Math.round(srcH * scale));
+  return c;
+}
+
+function loadImage(file){
+  return new Promise(function(resolve, reject){
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function(){
+      var c = fitCanvas(img.naturalWidth, img.naturalHeight, SOURCE_MAX);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c);
+    };
+    img.onerror = function(){
+      URL.revokeObjectURL(url);
+      reject(new Error("画像を読み込めませんでした"));
+    };
+    img.src = url;
+  });
+}
+
+function loadVideoFrame(file){
+  return new Promise(function(resolve, reject){
+    var url = URL.createObjectURL(file);
+    var video = document.createElement("video");
+    video.muted = true; video.playsInline = true; video.preload = "auto";
+    var settled = false;
+    function fail(msg){
+      if (settled) return; settled = true;
+      URL.revokeObjectURL(url);
+      reject(new Error(msg));
+    }
+    function grab(){
+      if (settled) return;
+      try {
+        if (!video.videoWidth) throw new Error("映像サイズを取得できません");
+        var c = fitCanvas(video.videoWidth, video.videoHeight, SOURCE_MAX);
+        c.getContext("2d").drawImage(video, 0, 0, c.width, c.height);
+        settled = true;
+        URL.revokeObjectURL(url);
+        resolve(c);
+      } catch (e) { fail("フレーム抽出に失敗しました: " + e.message); }
+    }
+    video.addEventListener("error", function(){
+      fail("この動画形式はブラウザで再生できません（HEVC等の可能性）。PNGスクリーンショットでお試しください");
+    });
+    video.addEventListener("loadedmetadata", function(){
+      var dur = isFinite(video.duration) ? video.duration : 0;
+      var target = dur > 2 ? dur / 2 : Math.min(0.1, dur || 0.1);
+      var timer = setTimeout(grab, 4000); // seekedが来ない場合の保険
+      video.addEventListener("seeked", function(){
+        clearTimeout(timer); grab();
+      }, { once:true });
+      try { video.currentTime = target; }
+      catch (e) { clearTimeout(timer); grab(); }
+    });
+    setTimeout(function(){ fail("動画の読み込みがタイムアウトしました"); }, 15000);
+    video.src = url;
+  });
+}
+
+function addFiles(fileList){
+  var files = Array.prototype.slice.call(fileList);
+  var room = MAX_CUTS - cuts.length;
+  if (room <= 0){ setStatus("上限の20件に達しています。", true); return; }
+  var skipped = 0;
+  if (files.length > room){ skipped = files.length - room; files = files.slice(0, room); }
+  setStatus("読み込み中…（" + files.length + "件）");
+
+  var chain = Promise.resolve(), errors = [];
+  files.forEach(function(file){
+    chain = chain.then(function(){
+      var isVideo = /^video\//.test(file.type) ||
+        /\.(mp4|mov|m4v|webm|mkv)$/i.test(file.name);
+      var isImage = /^image\//.test(file.type) ||
+        /\.(png|jpe?g|webp|bmp|gif|tiff?)$/i.test(file.name);
+      if (!isVideo && !isImage){
+        errors.push(file.name + ": 対応していない形式です");
+        return;
+      }
+      return (isVideo ? loadVideoFrame(file) : loadImage(file))
+        .then(function(canvas){
+          cuts.push({
+            id: nextId++,
+            name: file.name,
+            baseName: baseNameOf(file.name),
+            kind: isVideo ? "動画" : "画像",
+            sourceCanvas: canvas,
+            stats: analyze(canvas),
+            auto: identityAuto(),
+            manual: identityManual(),
+            adjust: defaultAdjust(),
+            isRef: cuts.length === 0
+          });
+        })
+        .catch(function(e){ errors.push(file.name + ": " + e.message); });
+    });
+  });
+
+  chain.then(function(){
+    if (cuts.length && selectedId === null) selectedId = cuts[0].id;
+    buildCards();
+    if (cuts.length > 1) runAutoMatch(); else renderAll();
+    var msg = cuts.length + "件のカットを読み込みました。";
+    if (skipped) msg += "（上限のため" + skipped + "件をスキップ）";
+    if (errors.length) msg += "\n" + errors.join("\n");
+    setStatus(msg, errors.length > 0);
+    updateButtons();
+  });
+}
+
+/* ---------------- カードUI ---------------- */
+function buildCards(){
+  cardsEl.innerHTML = "";
+  if (!cuts.length){
+    cardsEl.innerHTML = '<div class="empty">まだカットが読み込まれていません。</div>';
+    return;
+  }
+  cuts.forEach(function(cut, idx){
+    var card = document.createElement("div");
+    card.className = "card";
+    card.dataset.id = cut.id;
+
+    var canvas = document.createElement("canvas");
+    var pc = fitCanvas(cut.sourceCanvas.width, cut.sourceCanvas.height, PREVIEW_MAX);
+    canvas.width = pc.width; canvas.height = pc.height;
+    canvas.title = "クリックで選択。タップモード中は色を拾います";
+    canvas.addEventListener("click", function(ev){
+      if (tapMode && tapMode.cutId === cut.id){
+        handleTap(cut, canvas, ev);
+      }
+      selectCut(cut.id);
+    });
+    card.appendChild(canvas);
+    cut.previewCanvas = canvas;
+
+    var name = document.createElement("div");
+    name.className = "name";
+    name.textContent = (idx + 1) + ". " + cut.name;
+    if (cut.isRef){
+      var badge = document.createElement("span");
+      badge.className = "badge"; badge.textContent = "★ 基準";
+      name.appendChild(badge);
+    }
+    card.appendChild(name);
+
+    var meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = cut.kind + " / " + cut.sourceCanvas.width + "×" + cut.sourceCanvas.height +
+      (cut.stats.skin ? " / 肌色検出あり" : " / 肌色検出なし") +
+      (cut.stats.white ? " / 白検出あり" : "");
+    card.appendChild(meta);
+
+    var btns = document.createElement("div");
+    btns.className = "btns";
+    btns.appendChild(makeBtn("★ 基準にする", function(){
+      cuts.forEach(function(c){ c.isRef = (c === cut); });
+      buildCards(); runAutoMatch();
+    }));
+    btns.appendChild(makeBtn("白タップ", function(btn){
+      setTapMode(cut, "white", btn, card);
+    }));
+    btns.appendChild(makeBtn("肌タップ", function(btn){
+      setTapMode(cut, "skin", btn, card);
+    }));
+    btns.appendChild(makeBtn("リセット", function(){
+      cut.manual = identityManual();
+      cut.adjust = defaultAdjust();
+      if (cut.id === selectedId) syncSliders();
+      renderCut(cut);
+      setStatus(cut.name + " の手動調整をリセットしました");
+    }));
+    btns.appendChild(makeBtn("削除", function(){
+      var wasRef = cut.isRef;
+      cuts = cuts.filter(function(c){ return c !== cut; });
+      if (wasRef && cuts.length) cuts[0].isRef = true;
+      if (selectedId === cut.id) selectedId = cuts.length ? cuts[0].id : null;
+      tapMode = null;
+      buildCards();
+      if (cuts.length > 1) runAutoMatch(); else renderAll();
+      updateButtons();
+    }));
+    card.appendChild(btns);
+
+    card.addEventListener("click", function(){ selectCut(cut.id); });
+    cardsEl.appendChild(card);
+    cut.cardEl = card;
+  });
+  markSelection();
+}
+
+function makeBtn(label, onClick){
+  var b = document.createElement("button");
+  b.type = "button"; b.textContent = label;
+  b.addEventListener("click", function(ev){
+    ev.stopPropagation();
+    onClick(b);
+  });
+  return b;
+}
+
+function setTapMode(cut, kind, btn, card){
+  var wasActive = tapMode && tapMode.cutId === cut.id && tapMode.kind === kind;
+  tapMode = null;
+  document.querySelectorAll(".card.tapmode").forEach(function(el){ el.classList.remove("tapmode"); });
+  document.querySelectorAll(".card button.active").forEach(function(el){ el.classList.remove("active"); });
+  if (!wasActive){
+    tapMode = { cutId: cut.id, kind: kind };
+    card.classList.add("tapmode");
+    btn.classList.add("active");
+    setStatus((kind === "white" ? "白い場所" : "肌の場所") +
+      "をプレビュー画像でクリックしてください（" + cut.name + "）");
+  } else {
+    setStatus("");
+  }
+  selectCut(cut.id);
+}
+
+/* プレビュー上のクリック位置の「元の色」を拾って手動補正に反映 */
+function handleTap(cut, canvas, ev){
+  var rect = canvas.getBoundingClientRect();
+  var x = (ev.clientX - rect.left) / rect.width;
+  var y = (ev.clientY - rect.top) / rect.height;
+  // 周囲5x5平均を元フレームからサンプリング
+  var src = cut.sourceCanvas;
+  var sx = clamp(Math.round(x * src.width), 0, src.width - 1);
+  var sy = clamp(Math.round(y * src.height), 0, src.height - 1);
+  var ctx = src.getContext("2d", { willReadFrequently:true });
+  var x0 = clamp(sx - 2, 0, src.width - 1), y0 = clamp(sy - 2, 0, src.height - 1);
+  var w = Math.min(5, src.width - x0), h = Math.min(5, src.height - y0);
+  var data = ctx.getImageData(x0, y0, w, h).data;
+  var sample = [0,0,0], n = data.length / 4;
+  for (var i = 0; i < data.length; i += 4){
+    sample[0] += data[i]/255; sample[1] += data[i+1]/255; sample[2] += data[i+2]/255;
+  }
+  sample = sample.map(function(v){ return v / n; });
+
+  // 現在の変換をかけた後の色が目標に合うよう手動ゲインを更新する
+  var p = effectiveParams(cut);
+  var current = transformPixel(sample[0], sample[1], sample[2], p);
+  var target;
+  if (tapMode.kind === "white"){
+    var l = luma(current[0], current[1], current[2]);
+    target = [l, l, l];
+  } else {
+    var ref = cuts.filter(function(c){ return c.isRef; })[0];
+    if (!ref || !ref.stats.skin){
+      setStatus("基準カットで肌色が検出できていないため、肌タップは使えません。", true);
+      return;
+    }
+    var refSkin = ref.stats.skin;
+    var scale = luma(current[0],current[1],current[2]) /
+      Math.max(luma(refSkin[0],refSkin[1],refSkin[2]), 0.01);
+    target = refSkin.map(function(v){ return v * scale; });
+  }
+  var blend = tapMode.kind === "white" ? 0.9 : 0.7;
+  var keys = ["gainR", "gainG", "gainB"];
+  for (i = 0; i < 3; i++){
+    var ratio = clamp(target[i] / Math.max(current[i], 0.01), 0.6, 1.67);
+    cut.manual[keys[i]] *= Math.exp(Math.log(ratio) * blend);
+    cut.manual[keys[i]] = clamp(cut.manual[keys[i]], 0.4, 2.5);
+  }
+  renderCut(cut);
+  setStatus(cut.name + " に" + (tapMode.kind === "white" ? "白" : "肌色") +
+    "タップ補正を適用しました");
+}
+
+/* ---------------- プレビュー描画 ---------------- */
+function renderCut(cut){
+  var canvas = cut.previewCanvas;
+  if (!canvas) return;
+  var ctx = canvas.getContext("2d", { willReadFrequently:true });
+  ctx.drawImage(cut.sourceCanvas, 0, 0, canvas.width, canvas.height);
+  var img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  var d = img.data, p = effectiveParams(cut);
+  for (var i = 0; i < d.length; i += 4){
+    var out = transformPixel(d[i]/255, d[i+1]/255, d[i+2]/255, p);
+    d[i] = out[0]*255; d[i+1] = out[1]*255; d[i+2] = out[2]*255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+function renderAll(){ cuts.forEach(renderCut); markSelection(); }
+
+function markSelection(){
+  cuts.forEach(function(c){
+    if (!c.cardEl) return;
+    c.cardEl.classList.toggle("selected", c.id === selectedId);
+    c.cardEl.classList.toggle("reference", c.isRef);
+  });
+  var sel = cuts.filter(function(c){ return c.id === selectedId; })[0];
+  $("selectedName").textContent = sel
+    ? "選択中: " + sel.name + (sel.isRef ? "（基準カット）" : "")
+    : "カットを選択してください（カードをクリック）。";
+}
+
+function selectCut(id){
+  selectedId = id;
+  markSelection();
+  syncSliders();
+}
+
+function syncSliders(){
+  var sel = cuts.filter(function(c){ return c.id === selectedId; })[0];
+  var a = sel ? sel.adjust : defaultAdjust();
+  $("expSlider").value = Math.round(a.exposure * 100);
+  $("tempSlider").value = a.temp;
+  $("tintSlider").value = a.tint;
+  $("satSlider").value = a.saturation;
+  updateSliderOutputs();
+}
+function updateSliderOutputs(){
+  $("expOut").textContent = (parseInt($("expSlider").value,10)/100).toFixed(2);
+  $("tempOut").textContent = $("tempSlider").value;
+  $("tintOut").textContent = $("tintSlider").value;
+  $("satOut").textContent = $("satSlider").value + "%";
+  $("skinBlendOut").textContent = $("skinBlend").value + "%";
+  $("skinHueOut").textContent = $("skinHue").value;
+}
+
+function updateButtons(){
+  $("autoBtn").disabled = cuts.length < 2;
+  $("exportBtn").disabled = cuts.length < 1;
+}
+
+/* ---------------- LUT生成 ---------------- */
+function buildCube(cut){
+  var p = effectiveParams(cut);
+  var lines = [];
+  lines.push('TITLE "' + cut.baseName + '"');
+  lines.push("LUT_3D_SIZE " + LUT_SIZE);
+  lines.push("DOMAIN_MIN 0.0 0.0 0.0");
+  lines.push("DOMAIN_MAX 1.0 1.0 1.0");
+  var n = LUT_SIZE - 1;
+  for (var b = 0; b < LUT_SIZE; b++){
+    for (var g = 0; g < LUT_SIZE; g++){
+      for (var r = 0; r < LUT_SIZE; r++){
+        var out = transformPixel(r/n, g/n, b/n, p);
+        lines.push(out[0].toFixed(6) + " " + out[1].toFixed(6) + " " + out[2].toFixed(6));
+      }
+    }
+  }
+  return lines.join("\n") + "\n";
+}
+
+/* ---------------- ZIP（store方式・CRC32） ---------------- */
+var CRC_TABLE = (function(){
+  var table = new Uint32Array(256);
+  for (var n = 0; n < 256; n++){
+    var c = n;
+    for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes){
+  var crc = 0xFFFFFFFF;
+  for (var i = 0; i < bytes.length; i++){
+    crc = CRC_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+
+/* files: [{name, data:Uint8Array}] → ZIP Blob（無圧縮store） */
+function makeZipBlob(files){
+  var encoder = new TextEncoder();
+  var chunks = [], central = [], offset = 0;
+  var now = new Date();
+  var dosTime = ((now.getHours() & 31) << 11) |
+                ((now.getMinutes() & 63) << 5) |
+                ((Math.floor(now.getSeconds()/2)) & 31);
+  var dosDate = (((now.getFullYear() - 1980) & 127) << 9) |
+                (((now.getMonth()+1) & 15) << 5) | (now.getDate() & 31);
+
+  files.forEach(function(f){
+    var nameBytes = encoder.encode(f.name);
+    var crc = crc32(f.data);
+    var local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);   // local file header signature
+    local.setUint16(4, 20, true);           // version needed
+    local.setUint16(6, 0x0800, true);       // UTF-8 filename flag
+    local.setUint16(8, 0, true);            // method: store
+    local.setUint16(10, dosTime, true);
+    local.setUint16(12, dosDate, true);
+    local.setUint32(14, crc, true);
+    local.setUint32(18, f.data.length, true);
+    local.setUint32(22, f.data.length, true);
+    local.setUint16(26, nameBytes.length, true);
+    local.setUint16(28, 0, true);
+    chunks.push(new Uint8Array(local.buffer), nameBytes, f.data);
+
+    var cen = new DataView(new ArrayBuffer(46));
+    cen.setUint32(0, 0x02014b50, true);     // central directory signature
+    cen.setUint16(4, 20, true);
+    cen.setUint16(6, 20, true);
+    cen.setUint16(8, 0x0800, true);
+    cen.setUint16(10, 0, true);
+    cen.setUint16(12, dosTime, true);
+    cen.setUint16(14, dosDate, true);
+    cen.setUint32(16, crc, true);
+    cen.setUint32(20, f.data.length, true);
+    cen.setUint32(24, f.data.length, true);
+    cen.setUint16(28, nameBytes.length, true);
+    cen.setUint32(42, offset, true);
+    central.push(new Uint8Array(cen.buffer), nameBytes);
+
+    offset += 30 + nameBytes.length + f.data.length;
+  });
+
+  var centralSize = central.reduce(function(s, c){ return s + c.length; }, 0);
+  var end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);       // end of central directory
+  end.setUint16(8, files.length, true);
+  end.setUint16(10, files.length, true);
+  end.setUint32(12, centralSize, true);
+  end.setUint32(16, offset, true);
+
+  return new Blob(chunks.concat(central, [new Uint8Array(end.buffer)]),
+    { type: "application/zip" });
+}
+
+function exportZip(){
+  if (!cuts.length) return;
+  setStatus("LUTを生成中…");
+  // UIを固めないよう少し待ってから生成
+  setTimeout(function(){
+    try {
+      var encoder = new TextEncoder();
+      var files = cuts.map(function(cut, idx){
+        var num = ("0" + (idx + 1)).slice(-2);
+        return {
+          name: num + "_" + cut.baseName + ".cube",
+          data: encoder.encode(buildCube(cut))
+        };
+      });
+      var blob = makeZipBlob(files);
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "color-match-luts.zip";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function(){ URL.revokeObjectURL(a.href); }, 5000);
+      setStatus(files.length + "件のLUTをZIPで書き出しました。");
+    } catch (e) {
+      setStatus("書き出しに失敗しました: " + e.message, true);
+    }
+  }, 30);
+}
+
+/* ---------------- イベント ---------------- */
+dropzone.addEventListener("click", function(){ fileInput.click(); });
+dropzone.addEventListener("keydown", function(ev){
+  if (ev.key === "Enter" || ev.key === " "){ ev.preventDefault(); fileInput.click(); }
+});
+fileInput.addEventListener("change", function(){
+  addFiles(fileInput.files);
+  fileInput.value = "";
+});
+["dragenter","dragover"].forEach(function(type){
+  dropzone.addEventListener(type, function(ev){
+    ev.preventDefault(); dropzone.classList.add("dragover");
+  });
+});
+["dragleave","drop"].forEach(function(type){
+  dropzone.addEventListener(type, function(ev){
+    ev.preventDefault(); dropzone.classList.remove("dragover");
+  });
+});
+dropzone.addEventListener("drop", function(ev){
+  addFiles(ev.dataTransfer.files);
+});
+window.addEventListener("dragover", function(ev){ ev.preventDefault(); });
+window.addEventListener("drop", function(ev){ ev.preventDefault(); });
+
+$("autoBtn").addEventListener("click", runAutoMatch);
+$("exportBtn").addEventListener("click", exportZip);
+$("skinBlend").addEventListener("input", function(){
+  updateSliderOutputs();
+  if (cuts.length > 1) runAutoMatch();
+});
+$("skinHue").addEventListener("input", function(){
+  updateSliderOutputs();
+  renderAll();
+});
+
+function bindAdjust(id, apply){
+  $(id).addEventListener("input", function(){
+    updateSliderOutputs();
+    var sel = cuts.filter(function(c){ return c.id === selectedId; })[0];
+    if (!sel) return;
+    apply(sel.adjust, parseInt($(id).value, 10));
+    renderCut(sel);
+  });
+}
+bindAdjust("expSlider",  function(a, v){ a.exposure = v / 100; });
+bindAdjust("tempSlider", function(a, v){ a.temp = v; });
+bindAdjust("tintSlider", function(a, v){ a.tint = v; });
+bindAdjust("satSlider",  function(a, v){ a.saturation = v; });
+
+updateSliderOutputs();
+updateButtons();
+</script>
+</body>
+</html>
